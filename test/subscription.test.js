@@ -996,7 +996,10 @@ test("X11 Terra points use the pixels of the picture, including after scaling", 
   });
   const connect = async (model) => {
     const { bot } = client(catalog([{ model, inputModalities: ["image"] }]), {
-      lockFrameSize: screen.lockFrameSize,
+      async lockFrameSize() {
+        const { width, height } = await screen.bounds();
+        return screen.frameSize(width, height);
+      },
       frame: () => screen.frame(),
       act: (steps) =>
         runner.act(steps, { signal: new AbortController().signal }),
@@ -1030,11 +1033,6 @@ test("X11 Terra points use the pixels of the picture, including after scaling", 
   assert.deepEqual(clicks.at(-1), { x: 1279, y: 899 });
 
   geometry = "2560 1600";
-  await assert.rejects(
-    terra.receive(desktopCall(4, click(20, 20))),
-    /target changed/,
-  );
-  assert.equal(clicks.length, 2);
   const scaled = await connect("gpt-6.1-terra");
   assert.equal(schema(scaled).x.maximum, 1439);
   await scaled.receive(desktopCall(1, click(1080, 450)));

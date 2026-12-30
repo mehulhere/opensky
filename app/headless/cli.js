@@ -211,7 +211,7 @@ function createSession({
   });
   const shortcuts = new LocalCommands();
   const language = languageCode();
-  let client, current, monitor;
+  let client, current, monitor, checkSize;
   // The batch of a cancelled request still unwinds. The next one waits for it.
   let acting;
 
@@ -261,7 +261,17 @@ function createSession({
   const callbacks = {
     provider: provider.id,
     model: provider.model,
-    lockFrameSize: screen.lockFrameSize,
+    // The tool schema lasts for a model thread. A local command never uses it.
+    lockFrameSize:
+      screen.frameSize &&
+      (async () => {
+        const { width, height } = await screen.bounds();
+        checkSize = (b) => {
+          if (b.width !== width || b.height !== height)
+            throw Error("Paused · The target changed. Ask again.");
+        };
+        return screen.frameSize(width, height);
+      }),
     ...provider.options,
     language,
     preferences: languageInstructions(),
@@ -280,7 +290,7 @@ function createSession({
       if (!request) return "";
       const { signal } = request.controller;
       try {
-        const image = await screen.frame(signal);
+        const image = await screen.frame(signal, checkSize);
         return request === current ? image : "";
       } catch (e) {
         // A cancelled request gets nothing, as when its image comes too late.
@@ -296,6 +306,7 @@ function createSession({
     done: (text) => settle(current, { ok: true, text }),
     error(message) {
       client = null;
+      checkSize = null;
       if (provider.id === "chatgpt" && /Sign in with ChatGPT/.test(message))
         message += " Run codex login first.";
       settle(current, { ok: false, message });
@@ -316,9 +327,12 @@ function createSession({
     // Model keys that need no prompt still must reach the window they were
     // meant for. If focus moves before one, stop there instead of asking.
     if (!review) {
-      if (!steps.some((s) => keyboard(s.action)))
+      // bindTarget also checks the display again before every input, even
+      // a scroll that follows a wait and needs no keyboard or approval.
+      if (!checkSize && !steps.some((s) => keyboard(s.action)))
         return runner.act(steps, { signal });
       const target = await bindTarget(steps, screen, { signal, review });
+      checkSize?.(target.bounds);
       return runner.act(target.steps, {
         signal,
         verify: target.verify,
@@ -329,6 +343,7 @@ function createSession({
     // the batch is bound to the new screen and asked about again.
     for (let rest = steps; ;) {
       const target = await bindTarget(rest, screen, { signal });
+      checkSize?.(target.bounds);
       await approve(target.steps, signal);
       await target.ready({
         patience,
@@ -411,6 +426,7 @@ function createSession({
       halt("Cancelled", true);
       client?.close();
       client = null;
+      checkSize = null;
       return Promise.allSettled(pending);
     },
   };
