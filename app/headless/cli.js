@@ -197,12 +197,12 @@ function createSession({
     promise.then(done, done);
     return promise;
   };
-  let checkSize;
   const captured = createScreen();
   const screen = {
     ...captured,
-    frame: (signal) => track(captured.frame(signal, checkSize)),
-    crop: (area, signal) => track(captured.crop(area, signal, checkSize)),
+    frame: (signal) => track(captured.frame(signal, current?.checkSize)),
+    crop: (area, signal) =>
+      track(captured.crop(area, signal, current?.checkSize)),
   };
   const runner = createRunner({
     driver,
@@ -262,12 +262,15 @@ function createSession({
   const callbacks = {
     provider: provider.id,
     model: provider.model,
-    // The tool schema lasts for a model thread. A local command never uses it.
+    // Bind geometry to this request only. Later turns can use a new size.
     lockFrameSize:
       screen.frameSize &&
       (async () => {
+        const request = current;
+        if (!request) throw Error("Cancelled");
         const { width, height } = await screen.bounds();
-        checkSize = (b) => {
+        if (request !== current) throw Error("Cancelled");
+        request.checkSize = (b) => {
           if (b.width !== width || b.height !== height)
             throw Error("Paused · The target changed. Ask again.");
         };
@@ -307,7 +310,6 @@ function createSession({
     done: (text) => settle(current, { ok: true, text }),
     error(message) {
       client = null;
-      checkSize = null;
       if (provider.id === "chatgpt" && /Sign in with ChatGPT/.test(message))
         message += " Run codex login first.";
       settle(current, { ok: false, message });
@@ -323,6 +325,7 @@ function createSession({
     // Same review rule as the desktop, applied to the whole batch before any
     // step runs. Built-in commands skip it there too.
     if (localOnly) return runner.act(steps, { signal });
+    const { checkSize } = request;
     supported(steps);
     const review = steps.some((s) => needsReview(s));
     // Model keys that need no prompt still must reach the window they were
@@ -427,7 +430,6 @@ function createSession({
       halt("Cancelled", true);
       client?.close();
       client = null;
-      checkSize = null;
       return Promise.allSettled(pending);
     },
   };

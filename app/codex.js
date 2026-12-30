@@ -358,21 +358,17 @@ const notForOpensky =
 
 // Terra points at pixels in the screenshot. Declare those units up front,
 // never guess from a number that could equally be a grid position.
-function pixelTool(tool, { width, height }, units) {
+const pixelUnits =
+  "Use the latest screenshot's pixels for positions and dimensions, origin top left.";
+function pixelTool(tool) {
   const copy = structuredClone(tool);
   copy.description = copy.description.replace(
     "All positions and dimensions use 0 to 1000 on each axis.",
-    units,
+    pixelUnits,
   );
   const fields = copy.parameters.properties.steps.items.properties;
-  // The grid schema shares one object across all four fields.
-  for (const [key, limit] of Object.entries({
-    x: width - 1,
-    y: height - 1,
-    w: width,
-    h: height,
-  }))
-    fields[key] = { ...fields[key], maximum: limit };
+  // The tool lasts for the conversation. Check the actual limits per turn.
+  for (const key of ["x", "y", "w", "h"]) delete fields[key].maximum;
   return copy;
 }
 
@@ -477,13 +473,11 @@ class Subscription {
     let tool = desktopTool(this);
     let prompt = instructions;
     if (model.id === "gpt-6.1-terra" && this.lockFrameSize && !this.zoom) {
-      this.pixels = await this.lockFrameSize();
-      const { width, height } = this.pixels;
-      this.units = `Use the latest ${width} × ${height} screenshot's pixels for positions and dimensions, origin top left.`;
-      tool = pixelTool(tool, this.pixels, this.units);
+      this.usePixels = true;
+      tool = pixelTool(tool);
       prompt = prompt.replace(
         "Coordinates are normalized to 1000 by 1000, origin top left.",
-        this.units,
+        pixelUnits,
       );
     }
     const thread = {
@@ -598,6 +592,8 @@ class Subscription {
       audio = null;
     }
     this.status("Looking…");
+    const pixels = this.usePixels ? await this.lockFrameSize() : null;
+    if (this.closed || g !== this.generation) return;
     const view = new View(this);
     const shot = await view.read(() => !this.closed && g === this.generation);
     if (this.closed || g !== this.generation) return;
@@ -605,6 +601,15 @@ class Subscription {
     this.status("Thinking…");
     const input = [
       { type: "image", url },
+      ...(pixels
+        ? [
+            {
+              type: "text",
+              text: `Screenshot: ${pixels.width} × ${pixels.height} pixels.`,
+              text_elements: [],
+            },
+          ]
+        : []),
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
       audio
         ? { type: "audio", url: audio }
@@ -626,6 +631,7 @@ class Subscription {
       reply: "",
       rounds: 0,
       view,
+      pixels,
       lastFrame: frameHash(url),
       frameChanged: false,
     };
@@ -665,7 +671,7 @@ class Subscription {
       let next;
       try {
         next = active.view.resolve(
-          this.pixels ? fromPixels(steps, this.pixels) : steps,
+          active.pixels ? fromPixels(steps, active.pixels) : steps,
         );
         // A plan that can run earns another chance for a later mistake.
         active.replanned = null;
@@ -683,8 +689,8 @@ class Subscription {
                   type: "inputText",
                   text:
                     "Nothing ran in this call. Do not repeat earlier actions. " +
-                    (this.pixels && error instanceof InvalidPosition
-                      ? this.units
+                    (active.pixels && error instanceof InvalidPosition
+                      ? pixelUnits
                       : fix),
                 },
               ],

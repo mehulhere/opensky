@@ -1016,11 +1016,15 @@ test("X11 Terra points use the pixels of the picture, including after scaling", 
     bot.server.messages.find((m) => m.method === "thread/start").p;
   const schema = (bot) =>
     thread(bot).dynamicTools[0].inputSchema.properties.steps.items.properties;
-  assert.match(thread(terra).baseInstructions, /1280.*900.*pixel/i);
+  const dimensions = () =>
+    terra.server.messages.findLast((m) => m.method === "turn/start").p.input[1]
+      .text;
+  assert.match(dimensions(), /1280.*900.*pixel/i);
+  assert.match(thread(terra).baseInstructions, /pixel/i);
   assert.match(thread(terra).dynamicTools[0].description, /pixel/i);
   assert.doesNotMatch(JSON.stringify(thread(terra)), /1000 by 1000|0 to 1000/);
-  assert.equal(schema(terra).x.maximum, 1279);
-  assert.equal(schema(terra).y.maximum, 899);
+  assert.equal(schema(terra).x.maximum, undefined);
+  assert.equal(schema(terra).y.maximum, undefined);
 
   // Even a bad final step must stop the first click.
   await terra.receive(desktopCall(2, click(1, 1), click(100, 900)));
@@ -1032,11 +1036,20 @@ test("X11 Terra points use the pixels of the picture, including after scaling", 
   await terra.receive(desktopCall(3, click(1279, 899)));
   assert.deepEqual(clicks.at(-1), { x: 1279, y: 899 });
 
+  // A new request may have a different image size in the same conversation.
+  await terra.receive({
+    method: "turn/completed",
+    params: { threadId: "test", turn: { id: "turn", status: "completed" } },
+  });
   geometry = "2560 1600";
-  const scaled = await connect("gpt-6.1-terra");
-  assert.equal(schema(scaled).x.maximum, 1439);
-  await scaled.receive(desktopCall(1, click(1080, 450)));
-  assert.deepEqual(clicks.at(-1), { x: 1920, y: 800 });
+  await terra.ask("Click the next checkbox");
+  assert.match(dimensions(), /1440.*900.*pixel/i);
+  await terra.receive(desktopCall(4, click(1350, 450)));
+  assert.deepEqual(clicks.at(-1), { x: 2400, y: 800 });
+  assert.equal(
+    terra.server.messages.filter((m) => m.method === "thread/start").length,
+    1,
+  );
 
   const other = await connect("mock");
   assert.equal(schema(other).x.maximum, 1000);

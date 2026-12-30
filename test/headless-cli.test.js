@@ -1057,6 +1057,51 @@ test("a one-pixel resize in the final crop stops a click even with identical pix
   assert.match(run.stderr(), /target changed/);
 });
 
+test("a late size lookup after cancellation cannot change the next request", async () => {
+  const d = resizingDesk();
+  const stdin = new PassThrough();
+  const { bounds } = d.screen;
+  const first = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  let pending = false;
+  d.screen.bounds = async () => {
+    if (pending) return bounds();
+    pending = true;
+    const old = await bounds();
+    started.resolve();
+    await first.promise;
+    return old;
+  };
+  const run = harness({
+    ...d,
+    stdin,
+    async ask(client, text) {
+      if (text === "first") {
+        try {
+          await client.lockFrameSize();
+        } finally {
+          finished.resolve();
+        }
+        return;
+      }
+      await client.lockFrameSize();
+      first.resolve();
+      await finished.promise;
+      await client.frame();
+      client.done("fresh frame");
+    },
+  });
+  stdin.write("first\n");
+  await started.promise;
+  run.signals.emit("SIGINT");
+  d.resize();
+  stdin.end("second\n");
+  assert.equal(await run.code, 1);
+  assert.equal(run.stderr(), "Cancelled\n");
+  assert.equal(run.stdout(), "fresh frame\n");
+});
+
 test("local commands after a resize don't inherit the model's frame size", async () => {
   const d = resizingDesk();
   const run = harness({
