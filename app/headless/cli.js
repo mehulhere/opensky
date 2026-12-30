@@ -197,11 +197,12 @@ function createSession({
     promise.then(done, done);
     return promise;
   };
+  let checkSize;
   const captured = createScreen();
   const screen = {
     ...captured,
-    frame: (...args) => track(captured.frame(...args)),
-    crop: (...args) => track(captured.crop(...args)),
+    frame: (signal) => track(captured.frame(signal, checkSize)),
+    crop: (area, signal) => track(captured.crop(area, signal, checkSize)),
   };
   const runner = createRunner({
     driver,
@@ -211,7 +212,7 @@ function createSession({
   });
   const shortcuts = new LocalCommands();
   const language = languageCode();
-  let client, current, monitor, checkSize;
+  let client, current, monitor;
   // The batch of a cancelled request still unwinds. The next one waits for it.
   let acting;
 
@@ -290,7 +291,7 @@ function createSession({
       if (!request) return "";
       const { signal } = request.controller;
       try {
-        const image = await screen.frame(signal, checkSize);
+        const image = await screen.frame(signal);
         return request === current ? image : "";
       } catch (e) {
         // A cancelled request gets nothing, as when its image comes too late.

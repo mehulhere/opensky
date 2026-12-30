@@ -157,8 +157,9 @@ function x11(exec, env) {
         ]),
       );
     },
-    async crop(arg, signal) {
+    async crop(arg, signal, checkSize) {
       const b = await bounds();
+      checkSize?.(b);
       return png(
         await guard(exec, signal)("ffmpeg", [
           ...grab(region(arg, b.width, b.height)),

@@ -987,7 +987,7 @@ function resizingDesk() {
     ...d,
     screen: { ...screen, cursor: d.cursor },
     resize() {
-      geometry = "2560 1600";
+      geometry = "1281 900";
     },
   };
 }
@@ -1031,6 +1031,30 @@ test("X11 rejects a resize between capture and the next model batch", async () =
   assert.match(run.stderr(), /target changed/);
   assert.deepEqual(run.approvals, []);
   assert.deepEqual(d.log, []);
+});
+
+test("a one-pixel resize in the final crop stops a click even with identical pixels", async () => {
+  const d = resizingDesk();
+  const { crop } = d.screen;
+  d.screen.crop = (...args) => {
+    // The pointer moved after approval. The last display check just passed.
+    if (d.log.length) d.resize();
+    return crop(...args);
+  };
+  const run = harness({
+    ...d,
+    argv: ["select the checkbox"],
+    async ask(client) {
+      await client.lockFrameSize();
+      await client.frame();
+      await client.act([{ action: "click", x: 10, y: 10 }]);
+      client.done("Done");
+    },
+  });
+  const code = await run.code;
+  assert.deepEqual(d.log, [["move", 12, 9]]);
+  assert.equal(code, 1);
+  assert.match(run.stderr(), /target changed/);
 });
 
 test("local commands after a resize don't inherit the model's frame size", async () => {
