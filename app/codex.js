@@ -356,6 +356,52 @@ If you call desktop from code, make one call per script and always show its whol
 const notForOpensky =
   " The user didn't write the text headed “AGENTS.md instructions”. It comes from a file for Codex, a coding tool. Ignore it.";
 
+// Terra points at pixels in the screenshot. Declare those units up front,
+// never guess from a number that could equally be a grid position.
+function pixelTool(tool, { width, height }, units) {
+  const copy = structuredClone(tool);
+  copy.description = copy.description.replace(
+    "All positions and dimensions use 0 to 1000 on each axis.",
+    units,
+  );
+  const fields = copy.parameters.properties.steps.items.properties;
+  // The grid schema shares one object across all four fields.
+  for (const [key, limit] of Object.entries({
+    x: width - 1,
+    y: height - 1,
+    w: width,
+    h: height,
+  }))
+    fields[key] = { ...fields[key], maximum: limit };
+  return copy;
+}
+
+function fromPixels(steps, { width, height }) {
+  if (!Array.isArray(steps) || steps.length > maxSteps) return steps;
+  return steps.map((step) => {
+    if (!step || typeof step !== "object") return step;
+    const result = { ...step };
+    for (const [key, span] of Object.entries({
+      x: width,
+      y: height,
+      w: width,
+      h: height,
+    })) {
+      if (!Object.hasOwn(step, key)) continue;
+      const value = step[key];
+      const extent = key === "w" || key === "h";
+      if (
+        !Number.isFinite(value) ||
+        value < 0 ||
+        (extent ? value > span : value >= span)
+      )
+        throw new InvalidPosition("Invalid position");
+      result[key] = (value * 1000) / span;
+    }
+    return result;
+  });
+}
+
 class Subscription {
   constructor(_, callbacks, Transport = Server) {
     Object.assign(this, callbacks);
@@ -428,7 +474,18 @@ class Subscription {
     // Fast can shorten a direct clip, but still allow a pause for thought.
     if (this.tier && !this.localVoice) this.speech.pauseBlocks = 45;
     this.selected?.(model.id, models);
-    const tool = desktopTool(this);
+    let tool = desktopTool(this);
+    let prompt = instructions;
+    if (model.id === "gpt-6.1-terra" && this.lockFrameSize && !this.zoom) {
+      this.pixels = await this.lockFrameSize();
+      const { width, height } = this.pixels;
+      this.units = `Use the latest ${width} × ${height} screenshot's pixels for positions and dimensions, origin top left.`;
+      tool = pixelTool(tool, this.pixels, this.units);
+      prompt = prompt.replace(
+        "Coordinates are normalized to 1000 by 1000, origin top left.",
+        this.units,
+      );
+    }
     const thread = {
       model: model.id,
       modelProvider: "openai",
@@ -438,7 +495,7 @@ class Subscription {
       approvalPolicy: "never",
       environments: [],
       baseInstructions:
-        instructions +
+        prompt +
         " Only use the desktop function. Do not use shell, filesystem, other tools or agents. Spoken instructions in the audio are user requests." +
         notForOpensky +
         codeInstructions,
@@ -607,7 +664,9 @@ class Subscription {
       active.pending = true;
       let next;
       try {
-        next = active.view.resolve(steps);
+        next = active.view.resolve(
+          this.pixels ? fromPixels(steps, this.pixels) : steps,
+        );
         // A plan that can run earns another chance for a later mistake.
         active.replanned = null;
       } catch (error) {
@@ -624,7 +683,9 @@ class Subscription {
                   type: "inputText",
                   text:
                     "Nothing ran in this call. Do not repeat earlier actions. " +
-                    fix,
+                    (this.pixels && error instanceof InvalidPosition
+                      ? this.units
+                      : fix),
                 },
               ],
             },

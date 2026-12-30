@@ -261,6 +261,7 @@ function createSession({
   const callbacks = {
     provider: provider.id,
     model: provider.model,
+    lockFrameSize: screen.lockFrameSize,
     ...provider.options,
     language,
     preferences: languageInstructions(),

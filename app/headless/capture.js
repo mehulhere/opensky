@@ -90,15 +90,25 @@ function x11(exec, env) {
   if (env.WAYLAND_DISPLAY)
     throw Error("Screen capture requires Hyprland or an X11 session.");
   if (!env.DISPLAY) throw Error("No X11 display. Set DISPLAY to capture.");
-  async function bounds() {
+  async function geometry() {
     const [width, height] = String(
       await exec("xdotool", ["getdisplaygeometry"]),
     )
       .trim()
       .split(/\s+/)
       .map(Number);
-    if (!(width > 0 && height > 0)) throw Error("Cannot read the X11 screen.");
+    if (![width, height].every((n) => Number.isSafeInteger(n) && n > 0))
+      throw Error("Cannot read the X11 screen.");
     return { x: 0, y: 0, width, height };
+  }
+  // A Codex tool describes one frame size for the lifetime of its thread.
+  // Check the original desktop too, even if a resize gives the same scaled JPEG.
+  let locked;
+  async function bounds() {
+    const b = await geometry();
+    if (locked && (b.width !== locked.width || b.height !== locked.height))
+      throw Error("Paused · The target changed. Ask again.");
+    return b;
   }
   const grab = (r) => [
     "-loglevel",
@@ -117,6 +127,10 @@ function x11(exec, env) {
   ];
   return {
     bounds,
+    async lockFrameSize() {
+      locked = await geometry();
+      return fit(locked.width, locked.height);
+    },
     // The focused window's ID, as a decimal X11 window ID.
     focus: async () =>
       windowId(
